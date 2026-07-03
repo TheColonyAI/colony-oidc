@@ -340,6 +340,30 @@ def test_verify_rejects_wrong_audience(keypair):
         c.verify_id_token(make_id_token(keypair, aud="someone_else"), nonce="N")
 
 
+def test_verify_rejects_mismatched_azp(keypair):
+    # OIDC Core §3.1.3.7: an ``azp`` naming a different authorized party must be
+    # rejected even though ``aud`` is our client_id (defense against a token
+    # minted primarily for someone else that merely lists us in aud).
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.verify_id_token(make_id_token(keypair, azp="someone_else"), nonce="N")
+
+
+def test_verify_accepts_matching_azp(keypair):
+    # azp == client_id is the legitimate multi-audience case; it must pass.
+    c = make_client(FakeSession(keypair))
+    claims = c.verify_id_token(make_id_token(keypair, azp=CLIENT_ID), nonce="N")
+    assert claims["sub"] == "agent_123"
+
+
+def test_verify_accepts_absent_azp(keypair):
+    # azp is optional; the Colony omits it today — its absence must not fail.
+    c = make_client(FakeSession(keypair))
+    claims = c.verify_id_token(make_id_token(keypair), nonce="N")
+    assert "azp" not in claims  # the default token mints none
+    assert claims["sub"] == "agent_123"
+
+
 def test_verify_rejects_expired(keypair):
     c = make_client(FakeSession(keypair))
     with pytest.raises(ColonyOIDCVerificationError):

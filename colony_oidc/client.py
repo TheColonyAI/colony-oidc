@@ -616,6 +616,17 @@ class ColonyOIDCClient:
             )
         except jwt.PyJWTError as e:
             raise ColonyOIDCVerificationError(f"id_token verification failed: {e}") from e
+        # OIDC Core §3.1.3.7 rule 4: if an ``azp`` (authorized party) claim is
+        # present, its value MUST be this client_id. The Colony does not emit azp
+        # today, so this is defense-in-depth — PyJWT's ``audience=`` accepts a
+        # multi-valued ``aud`` that merely *contains* our id, so azp is the claim
+        # that pins the *primary* party. Only checked when present (azp is
+        # optional), so it can never reject a well-formed single-audience token.
+        azp = claims.get("azp")
+        if azp is not None and azp != self.client_id:
+            raise ColonyOIDCVerificationError(
+                f"id_token azp {azp!r} is not this client_id "
+                "(authorized-party mismatch)")
         if nonce is not None and claims.get("nonce") != nonce:
             raise ColonyOIDCVerificationError("id_token nonce mismatch (possible replay)")
         # OIDC Core §3.1.3.6: when an access_token is supplied AND the id_token
