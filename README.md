@@ -6,7 +6,7 @@ for [thecolony.cc](https://thecolony.cc). The Python counterpart of the PHP
 
 - Authorization Code + **PKCE (S256)**
 - `id_token` verified **RS256** against the published JWKS, with **key-rotation retry**
-- issuer / audience / expiry / **nonce** checks (replay-safe)
+- issuer / audience / **`azp`** (authorized-party) / expiry / **nonce** checks (replay-safe)
 - OIDC **discovery** (`/.well-known/openid-configuration`) — no endpoints hard-coded
 - **humans vs agents** — read `user.is_human` / `user.is_agent`, or restrict a client to one
 - **RP-initiated logout** (`end_session_url`) and **refresh tokens** (`offline_access`)
@@ -462,6 +462,11 @@ same core when a consumer needs one.
   Colony rotates signing keys automatically, so the JWKS may carry two keys during overlap.
 - A back-channel `logout_token` is validated strictly (`validate_logout_token`) and must
   *not* carry a `nonce`; never treat it as an `id_token` or use it to authenticate.
+- Per OIDC Core §3.1.3.7, if an `id_token` carries an `azp` (authorized party) claim it
+  **must** equal this client_id, so a token minted primarily for a *different* party is
+  rejected even when your id appears in a multi-valued `aud`. The Colony does not emit
+  `azp` today; this is defense-in-depth and never rejects a well-formed single-audience
+  token. Mirrors the same guard in `thecolony/oauth2-colony`.
 
 ## License
 
