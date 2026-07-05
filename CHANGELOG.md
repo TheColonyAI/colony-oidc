@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-07-05)
 
 RP-parity batch — bring the client up to the Colony's live provider surface:
 
