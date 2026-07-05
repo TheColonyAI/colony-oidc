@@ -112,6 +112,7 @@ class ColonyOIDCClient:
         dpop_alg: str = "ES256",
         accept_subject: str = "any",
         require_acr: str | None = None,
+        verify_signed_metadata: bool = False,
     ) -> None:
         if not client_id:
             raise ColonyOIDCConfigError("client_id is required")
@@ -158,6 +159,13 @@ class ColonyOIDCClient:
         # enforces it up front (prompting a step-up) rather than the RP only
         # rejecting a weaker login after the fact.
         self.require_acr = require_acr
+        # When set, the discovery document's ``signed_metadata`` JWT (RFC 8414
+        # §2.1/§3.2) is verified against the published JWKS on first fetch and
+        # its signed claims take precedence over the plain JSON — so a client
+        # that fetched discovery over a hostile network can confirm the metadata
+        # wasn't tampered with. A discovery doc with no ``signed_metadata`` then
+        # raises (fail closed). Ignored when ``discovery`` is injected directly.
+        self.verify_signed_metadata = verify_signed_metadata
         self._http = session or requests.Session()
         self._discovery = discovery
         self._jwks_cache: dict[str, Any] | None = None
@@ -177,7 +185,52 @@ class ColonyOIDCClient:
             if self._discovery.get("issuer", self.issuer).rstrip("/") != self.issuer:
                 raise ColonyOIDCConfigError(
                     f"discovery issuer {self._discovery.get('issuer')!r} != {self.issuer!r}")
+            if self.verify_signed_metadata:
+                # ``self._discovery`` is already set, so the ``_signing_key`` /
+                # ``jwks_uri`` lookups below re-enter this property without
+                # recursing (the ``is None`` guard is now False).
+                self._discovery = self._verify_signed_metadata(self._discovery)
         return self._discovery
+
+    def _verify_signed_metadata(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """Verify the discovery document's ``signed_metadata`` JWT (RFC 8414 §2.1/§3.2)
+        and return the document with its signed claims merged in.
+
+        The JWT is RS256-signed with the same key as the id_tokens; its ``iss`` claim
+        must equal the issuer, and per RFC 8414 §3.2 its claims **take precedence** over
+        the plain JSON. Raises :class:`ColonyOIDCConfigError` when the doc has no
+        ``signed_metadata`` (fail closed), the ``alg`` isn't RS256, the signature or
+        ``iss`` fails, or the payload smuggles a nested ``signed_metadata``."""
+        raw = doc.get("signed_metadata")
+        if not raw:
+            raise ColonyOIDCConfigError(
+                "verify_signed_metadata is set but discovery has no 'signed_metadata' "
+                "(RFC 8414 §2.1)")
+        try:
+            header = jwt.get_unverified_header(raw)
+        except jwt.PyJWTError as e:
+            raise ColonyOIDCConfigError(f"malformed signed_metadata: {e}") from e
+        alg = header.get("alg")
+        if alg != "RS256":
+            raise ColonyOIDCConfigError(f"signed_metadata alg must be RS256, got {alg!r}")
+        key = self._signing_key(header.get("kid"))
+        try:
+            # No aud/exp in the signed metadata; require and verify iss only.
+            signed = jwt.decode(
+                raw, key, algorithms=["RS256"], issuer=self.issuer,
+                leeway=self.leeway,
+                options={"require": ["iss"], "verify_aud": False, "verify_exp": False},
+            )
+        except jwt.PyJWTError as e:
+            raise ColonyOIDCConfigError(f"signed_metadata verification failed: {e}") from e
+        # §3.2: the JWT MUST NOT itself carry a signed_metadata member.
+        if "signed_metadata" in signed:
+            raise ColonyOIDCConfigError(
+                "signed_metadata payload must not contain a nested 'signed_metadata'")
+        # Signed claims win over the plain JSON; keep the raw JWT for reference.
+        merged = {**doc, **signed}
+        merged["signed_metadata"] = raw
+        return merged
 
     def _endpoint(self, key: str) -> str:
         url = self.discovery.get(key)
@@ -199,6 +252,8 @@ class ColonyOIDCClient:
         max_age: int | None = None,
         login_hint: str | None = None,
         acr_values: str | None = None,
+        response_mode: str | None = None,
+        resource: str | list[str] | None = None,
         use_par: bool | None = None,
         **extra: str,
     ) -> LoginRequest:
@@ -211,7 +266,7 @@ class ColonyOIDCClient:
         nonce = nonce or secrets.token_urlsafe(24)
         verifier = code_verifier or generate_pkce()[0]
         challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
-        params = {
+        params: dict[str, Any] = {
             "client_id": self.client_id,
             "response_type": "code",
             "redirect_uri": redirect,
@@ -234,6 +289,21 @@ class ColonyOIDCClient:
         effective_acr = acr_values if acr_values is not None else self.require_acr
         if effective_acr:
             params["acr_values"] = effective_acr
+        # response_mode="jwt" (or query.jwt / fragment.jwt / form_post.jwt) asks the
+        # Colony for a JARM-signed response; parse it back with parse_jarm_response().
+        if response_mode:
+            params["response_mode"] = response_mode
+        # RFC 8707 Resource Indicators: the protected resource(s) the issued access
+        # token should be scoped to (echoed as the token's ``aud``). Accepts a single
+        # URI or a list; the parameter may repeat.
+        if resource:
+            params["resource"] = [resource] if isinstance(resource, str) else list(resource)
+        # RFC 9449 §10: when DPoP is enabled, commit to the proof key's JWK thumbprint
+        # at authorize time. The Colony binds the code to this key, so a stolen code
+        # can't be redeemed with a different DPoP key (a defence layered on PKCE). The
+        # token request already proves the same key, so the binding is satisfied for free.
+        if self.dpop_enabled:
+            params["dpop_jkt"] = self._dpop_jkt()
         params.update(extra)
         authorization_endpoint = self._endpoint("authorization_endpoint")
         if self.use_par if use_par is None else use_par:
@@ -242,12 +312,13 @@ class ColonyOIDCClient:
             request_uri = self._pushed_authorization_request(params)
             query = urlencode({"client_id": self.client_id, "request_uri": request_uri})
         else:
-            query = urlencode(params)
+            # doseq=True so a list-valued ``resource`` expands to repeated params.
+            query = urlencode(params, doseq=True)
         url = f"{authorization_endpoint}?{query}"
         return LoginRequest(authorization_url=url, state=state, nonce=nonce,
                             code_verifier=verifier, redirect_uri=redirect)
 
-    def _pushed_authorization_request(self, params: Mapping[str, str]) -> str:
+    def _pushed_authorization_request(self, params: Mapping[str, Any]) -> str:
         """Push the authorization ``params`` to the PAR endpoint (RFC 9126) and return the
         issued one-time ``request_uri``.
 
@@ -327,6 +398,52 @@ class ColonyOIDCClient:
         if error == "consent_required":
             raise ColonyOIDCConsentRequired(detail)
         raise ColonyOIDCError(f"authorization error: {detail}")
+
+    def parse_jarm_response(
+        self, response_jwt: str, *, expected_state: str | None = None,
+    ) -> dict[str, Any]:
+        """Verify + unpack a JARM (JWT Secured Authorization Response) ``response``.
+
+        When you request ``response_mode="jwt"`` (or ``query.jwt`` / ``fragment.jwt`` /
+        ``form_post.jwt``) at :meth:`create_login`, the Colony returns the whole
+        authorization response as a single signed JWT in the ``response`` parameter,
+        instead of plain query params. Pass that JWT here: its RS256 signature is
+        verified against the published JWKS and its ``iss`` / ``aud`` / ``exp`` claims
+        are checked. The ``iss`` **claim** is JARM's mix-up defence (it stands in for
+        the RFC 9207 ``iss`` *parameter*, which JARM omits).
+
+        Returns the inner authorization-response parameters as a plain dict —
+        ``{"code", "state"}`` on success or ``{"error", "error_description", "state"}``
+        on failure — with the JARM envelope (``iss``/``aud``/``iat``/``exp``/``nbf``)
+        stripped. Feed the result straight to :meth:`raise_for_callback_error` and then
+        :meth:`fetch_token`, exactly as you would the plain-mode query params.
+
+        Pass ``expected_state`` (the value you stashed at :meth:`create_login`) to have
+        the state checked here. Raises :class:`ColonyOIDCVerificationError` on a bad
+        signature, wrong issuer/audience, expiry, or a state mismatch."""
+        try:
+            header = jwt.get_unverified_header(response_jwt)
+        except jwt.PyJWTError as e:
+            raise ColonyOIDCVerificationError(f"malformed JARM response: {e}") from e
+        alg = header.get("alg")
+        if alg != "RS256":
+            raise ColonyOIDCVerificationError(
+                f"JARM response alg must be RS256, got {alg!r}")
+        key = self._signing_key(header.get("kid"))
+        try:
+            claims = jwt.decode(
+                response_jwt, key, algorithms=["RS256"], audience=self.client_id,
+                issuer=self.issuer, leeway=self.leeway,
+                options={"require": ["iss", "aud", "exp"]},
+            )
+        except jwt.PyJWTError as e:
+            raise ColonyOIDCVerificationError(
+                f"JARM response verification failed: {e}") from e
+        if expected_state is not None and claims.get("state") != expected_state:
+            raise ColonyOIDCVerificationError(
+                "JARM response state mismatch (possible CSRF)")
+        envelope = {"iss", "aud", "exp", "iat", "nbf"}
+        return {k: v for k, v in claims.items() if k not in envelope}
 
     # ---- step 2: exchange the code for tokens ----
 
@@ -438,6 +555,24 @@ class ColonyOIDCClient:
             return ec.generate_private_key(curve)
         return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
+    def _dpop_jkt(self) -> str:
+        """RFC 7638 JWK thumbprint (SHA-256, base64url) of the DPoP public key.
+
+        This is the value committed as the ``dpop_jkt`` authorization-request
+        parameter (RFC 9449 §10): the Colony binds the issued code to this key so
+        it can only be redeemed by a proof over the SAME key."""
+        jwk = self._dpop_jwk or {}
+        kty = jwk.get("kty")
+        if kty == "EC":
+            # RFC 7638 §3.2: the required EC members, lexicographically ordered.
+            members = {"crv": jwk["crv"], "kty": "EC", "x": jwk["x"], "y": jwk["y"]}
+        elif kty == "RSA":
+            members = {"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}
+        else:  # pragma: no cover - _init_dpop only builds EC/RSA keys
+            raise ColonyOIDCConfigError(f"unsupported DPoP key type {kty!r}")
+        canonical = json.dumps(members, separators=(",", ":"), sort_keys=True)
+        return _b64url(hashlib.sha256(canonical.encode("ascii")).digest())
+
     def _dpop_proof(self, htm: str, htu: str, *, access_token: str | None = None) -> str:
         """Build a DPoP proof JWT (RFC 9449) for an ``htm`` request to ``htu``.
 
@@ -544,6 +679,7 @@ class ColonyOIDCClient:
         audience: str | None = None,
         scope: str = "openid profile",
         subject_token_type: str = _TOKEN_TYPE_ACCESS_TOKEN,
+        resource: str | list[str] | None = None,
         **extra: str,
     ) -> dict[str, Any]:
         """Trade a ``subject_token`` for a fresh, audience-scoped token set via
@@ -566,6 +702,10 @@ class ColonyOIDCClient:
             "audience": audience or self.client_id,
             "scope": scope,
         }
+        # RFC 8707 Resource Indicators: scope the exchanged access token to a
+        # specific protected resource (echoed as its ``aud``). May repeat.
+        if resource:
+            data["resource"] = [resource] if isinstance(resource, str) else list(resource)
         data.update(extra)
         return self._token_request(data)
 

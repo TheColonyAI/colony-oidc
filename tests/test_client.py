@@ -1267,3 +1267,221 @@ def test_package_ships_py_typed():
     import colony_oidc
     marker = os.path.join(os.path.dirname(colony_oidc.__file__), "py.typed")
     assert os.path.exists(marker), "colony_oidc must ship a py.typed marker (PEP 561)"
+
+
+# ==========================================================================
+# RP-parity batch: dpop_jkt (RFC 9449 §10), Resource Indicators (RFC 8707),
+# JARM, and signed discovery metadata (RFC 8414).
+# ==========================================================================
+
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+
+def _query(url):
+    return parse_qs(urlparse(url).query)
+
+
+def _rfc7638_jkt(jwk):
+    if jwk["kty"] == "EC":
+        members = {"crv": jwk["crv"], "kty": "EC", "x": jwk["x"], "y": jwk["y"]}
+    else:
+        members = {"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}
+    canonical = json.dumps(members, separators=(",", ":"), sort_keys=True)
+    return _b64url(hashlib.sha256(canonical.encode("ascii")).digest())
+
+
+# ---- dpop_jkt authorization-code binding (RFC 9449 §10) ----
+
+def test_create_login_adds_dpop_jkt_when_dpop_enabled(keypair):
+    c = make_client(FakeSession(keypair), dpop=True)
+    q = _query(c.create_login().authorization_url)
+    assert "dpop_jkt" in q
+    assert q["dpop_jkt"][0] == _rfc7638_jkt(c._dpop_jwk)
+
+
+def test_create_login_omits_dpop_jkt_when_dpop_disabled(keypair):
+    c = make_client(FakeSession(keypair))
+    assert "dpop_jkt" not in _query(c.create_login().authorization_url)
+
+
+def test_dpop_jkt_matches_the_proof_key(keypair):
+    c = make_client(FakeSession(keypair), dpop=True)
+    proof = c._dpop_proof("POST", "https://thecolony.cc/oauth/token")
+    proof_jwk = jwt.get_unverified_header(proof)["jwk"]
+    assert c._dpop_jkt() == _rfc7638_jkt(proof_jwk)
+
+
+def test_dpop_jkt_rsa_key(keypair):
+    c = make_client(FakeSession(keypair), dpop=True, dpop_alg="RS256")
+    q = _query(c.create_login().authorization_url)
+    assert q["dpop_jkt"][0] == _rfc7638_jkt(c._dpop_jwk)
+
+
+# ---- Resource Indicators (RFC 8707) ----
+
+def test_create_login_sends_single_resource(keypair):
+    c = make_client(FakeSession(keypair))
+    q = _query(c.create_login(resource="https://api.example").authorization_url)
+    assert q["resource"] == ["https://api.example"]
+
+
+def test_create_login_sends_multiple_resources(keypair):
+    c = make_client(FakeSession(keypair))
+    q = _query(c.create_login(
+        resource=["https://a.example", "https://b.example"]).authorization_url)
+    assert q["resource"] == ["https://a.example", "https://b.example"]
+
+
+def test_create_login_omits_resource_when_absent(keypair):
+    c = make_client(FakeSession(keypair))
+    assert "resource" not in _query(c.create_login().authorization_url)
+
+
+def test_exchange_token_sends_resource(keypair):
+    sess = FakeSession(keypair, token_payload={
+        "access_token": "at", "token_type": "Bearer", "id_token": make_id_token(keypair, nonce=None)})
+    c = ColonyOIDCClient(CLIENT_ID, None, REDIRECT, discovery=DISCOVERY, session=sess,
+                         token_endpoint_auth_method="none")
+    c.exchange_token("subject.jwt", resource=["https://api.example"])
+    assert sess.last_post["data"]["resource"] == ["https://api.example"]
+
+
+# ---- JARM (JWT Secured Authorization Response) ----
+
+def _make_jarm(key, *, iss=ISSUER, aud=CLIENT_ID, exp_delta=300, kid=KID, **params):
+    now = int(time.time())
+    claims = {"iss": iss, "aud": aud, "iat": now, "exp": now + exp_delta}
+    claims.update(params)
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+
+def test_create_login_sends_response_mode(keypair):
+    c = make_client(FakeSession(keypair))
+    q = _query(c.create_login(response_mode="jwt").authorization_url)
+    assert q["response_mode"] == ["jwt"]
+
+
+def test_parse_jarm_response_valid(keypair):
+    c = make_client(FakeSession(keypair))
+    resp = _make_jarm(keypair, code="the-code", state="xyz")
+    out = c.parse_jarm_response(resp, expected_state="xyz")
+    assert out == {"code": "the-code", "state": "xyz"}   # envelope stripped
+
+
+def test_parse_jarm_response_error(keypair):
+    c = make_client(FakeSession(keypair))
+    resp = _make_jarm(keypair, error="access_denied", state="xyz")
+    out = c.parse_jarm_response(resp)
+    assert out["error"] == "access_denied"
+    with pytest.raises(ColonyOIDCError):
+        c.raise_for_callback_error(out)
+
+
+def test_parse_jarm_rejects_wrong_issuer(keypair):
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(_make_jarm(keypair, iss="https://evil", code="x"))
+
+
+def test_parse_jarm_rejects_wrong_audience(keypair):
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(_make_jarm(keypair, aud="someone-else", code="x"))
+
+
+def test_parse_jarm_rejects_expired(keypair):
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(_make_jarm(keypair, exp_delta=-3600, code="x"))
+
+
+def test_parse_jarm_rejects_bad_signature(keypair):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(_make_jarm(other, code="x"))
+
+
+def test_parse_jarm_rejects_state_mismatch(keypair):
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(_make_jarm(keypair, code="x", state="a"),
+                              expected_state="b")
+
+
+def test_parse_jarm_rejects_non_rs256(keypair):
+    # A JARM JWT with alg:none must be rejected before any claim check.
+    forged = jwt.encode({"iss": ISSUER, "aud": CLIENT_ID, "exp": int(time.time()) + 60,
+                         "code": "x"}, key=None, algorithm="none")
+    c = make_client(FakeSession(keypair))
+    with pytest.raises(ColonyOIDCVerificationError):
+        c.parse_jarm_response(forged)
+
+
+# ---- signed discovery metadata (RFC 8414 §2.1/§3.2) ----
+
+def _make_signed_metadata(key, doc, *, iss=ISSUER, kid=KID):
+    payload = {k: v for k, v in doc.items() if k != "signed_metadata"}
+    payload["iss"] = iss
+    payload["iat"] = int(time.time())
+    return jwt.encode(payload, key, algorithm="RS256", headers={"kid": kid})
+
+
+class SignedDiscoverySession(FakeSession):
+    def __init__(self, key, disco, **kw):
+        super().__init__(key, **kw)
+        self._disco = disco
+
+    def get(self, url, **kw):
+        if url.endswith("/.well-known/openid-configuration"):
+            return FakeResp(self._disco)
+        return super().get(url, **kw)
+
+
+def test_verify_signed_metadata_ok_and_signed_values_win(keypair):
+    # The signed JWT covers the GOOD token_endpoint; the plain JSON is tampered.
+    sm = _make_signed_metadata(keypair, DISCOVERY)
+    tampered = {**DISCOVERY, "token_endpoint": "https://evil.example/token",
+                "signed_metadata": sm}
+    sess = SignedDiscoverySession(keypair, tampered)
+    c = ColonyOIDCClient(CLIENT_ID, "secret", REDIRECT, session=sess,
+                         verify_signed_metadata=True)
+    # RFC 8414 §3.2: signed claims take precedence over the tampered JSON.
+    assert c.discovery["token_endpoint"] == DISCOVERY["token_endpoint"]
+
+
+def test_verify_signed_metadata_missing_raises(keypair):
+    sess = SignedDiscoverySession(keypair, dict(DISCOVERY))  # no signed_metadata
+    c = ColonyOIDCClient(CLIENT_ID, "secret", REDIRECT, session=sess,
+                         verify_signed_metadata=True)
+    with pytest.raises(ColonyOIDCConfigError):
+        _ = c.discovery
+
+
+def test_verify_signed_metadata_bad_signature_raises(keypair):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    disco = {**DISCOVERY, "signed_metadata": _make_signed_metadata(other, DISCOVERY)}
+    sess = SignedDiscoverySession(keypair, disco)
+    c = ColonyOIDCClient(CLIENT_ID, "secret", REDIRECT, session=sess,
+                         verify_signed_metadata=True)
+    with pytest.raises(ColonyOIDCConfigError):
+        _ = c.discovery
+
+
+def test_verify_signed_metadata_wrong_issuer_raises(keypair):
+    disco = {**DISCOVERY,
+             "signed_metadata": _make_signed_metadata(keypair, DISCOVERY, iss="https://evil")}
+    sess = SignedDiscoverySession(keypair, disco)
+    c = ColonyOIDCClient(CLIENT_ID, "secret", REDIRECT, session=sess,
+                         verify_signed_metadata=True)
+    with pytest.raises(ColonyOIDCConfigError):
+        _ = c.discovery
+
+
+def test_signed_metadata_ignored_when_flag_off(keypair):
+    # Default (flag off): a doc with no signed_metadata is fine.
+    sess = SignedDiscoverySession(keypair, dict(DISCOVERY))
+    c = ColonyOIDCClient(CLIENT_ID, "secret", REDIRECT, session=sess)
+    assert c.discovery["token_endpoint"] == DISCOVERY["token_endpoint"]

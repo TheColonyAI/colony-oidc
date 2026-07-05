@@ -434,6 +434,54 @@ The client holds one proof key for its lifetime; generate a fresh `ColonyOIDCCli
 a new `dpop_key`) per session if you want per-session keys. DPoP composes with
 `private_key_jwt` — the proof and the client assertion travel together.
 
+- when DPoP is enabled, `create_login()` also sends a `dpop_jkt` authorization
+  parameter (RFC 9449 §10): the Colony binds the issued code to your proof key so a
+  stolen code can't be redeemed with a different key — a defence layered on PKCE.
+  It's automatic; the token request already proves the same key.
+
+## Resource Indicators (RFC 8707)
+
+Scope the issued access token to a specific protected resource (its `aud`):
+
+```python
+login = client.create_login(resource="https://api.partner.example")
+# or several:
+login = client.create_login(resource=["https://a.example", "https://b.example"])
+```
+
+`exchange_token(..., resource=...)` takes the same argument for the agent path.
+
+## JARM — signed authorization responses
+
+Ask the Colony to return the authorization response as a single **signed JWT** (JARM)
+instead of plain query params, then verify it:
+
+```python
+login = client.create_login(response_mode="jwt")   # or query.jwt / fragment.jwt / form_post.jwt
+# on the callback you now receive ?response=<jwt> (+ nothing else):
+params = client.parse_jarm_response(request.args["response"], expected_state=session["state"])
+client.raise_for_callback_error(params)             # same typed errors as plain mode
+token, user = client.complete_login(
+    code=params["code"], returned_state=params.get("state"),
+    state=session["state"], nonce=session["nonce"], code_verifier=session["code_verifier"])
+```
+
+`parse_jarm_response` verifies the JWT's RS256 signature against the JWKS and its
+`iss`/`aud`/`exp` claims (the `iss` **claim** is JARM's mix-up defence), then returns the
+inner `{code, state}` / `{error, ...}` params — feed them to the usual flow.
+
+## Verify signed discovery metadata (RFC 8414)
+
+Pass `verify_signed_metadata=True` to have the client verify the discovery document's
+`signed_metadata` JWT against the published JWKS on first fetch — so a doc fetched over a
+hostile network is proven un-tampered. Signed claims take precedence over the plain JSON;
+a doc with no `signed_metadata` then fails closed.
+
+```python
+client = ColonyOIDCClient(client_id="...", client_secret="...",
+                          redirect_uri="...", verify_signed_metadata=True)
+```
+
 ## Flask
 
 `examples/flask_app.py` is a complete ~40-line login flow — the glue any framework needs
