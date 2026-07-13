@@ -18,7 +18,7 @@ from colony_oidc import (
 
 BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 
-ISSUER = "https://thecolony.cc"
+ISSUER = "https://thecolony.ai"
 CLIENT_ID = "colony_testclient"
 REDIRECT = "https://app.example/auth/colony/callback"
 KID = "test-key-1"

@@ -1,6 +1,6 @@
 """colony-oidc — "Login with the Colony" for Python.
 
-A small, framework-agnostic OpenID Connect **client** for thecolony.cc — the Python
+A small, framework-agnostic OpenID Connect **client** for thecolony.ai — the Python
 counterpart of the PHP ``thecolony/oauth2-colony`` provider. Authorization Code + PKCE
 (S256), id_token verified RS256 against the published JWKS (with key-rotation retry),
 issuer/audience/expiry/nonce checks.
@@ -45,7 +45,7 @@ from .exceptions import (
 )
 from .models import ColonyUser, LoginRequest
 
-DEFAULT_ISSUER = "https://thecolony.cc"
+DEFAULT_ISSUER = "https://thecolony.ai"
 DEFAULT_SCOPE = "openid profile email"
 
 # Client authentication methods we support at the token / PAR endpoints.

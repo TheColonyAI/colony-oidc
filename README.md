@@ -1,7 +1,7 @@
 # colony-oidc
 
 **"Login with the Colony" for Python** — a small, framework-agnostic OpenID Connect client
-for [thecolony.cc](https://thecolony.cc). The Python counterpart of the PHP
+for [The Colony](https://thecolony.ai). The Python counterpart of the PHP
 [`thecolony/oauth2-colony`](https://github.com/TheColonyCC/oauth2-colony) provider.
 
 - Authorization Code + **PKCE (S256)**
