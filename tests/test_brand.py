@@ -94,8 +94,8 @@ def test_data_uri_is_base64_svg():
 
 
 def test_login_button_renders_accessible_anchor():
-    html_out = brand.login_button("https://thecolony.cc/oauth/authorize?x=1")
-    assert '<a href="https://thecolony.cc/oauth/authorize?x=1"' in html_out
+    html_out = brand.login_button("https://thecolony.ai/oauth/authorize?x=1")
+    assert '<a href="https://thecolony.ai/oauth/authorize?x=1"' in html_out
     assert 'role="button"' in html_out
     assert "colony-login-button colony-login-button--auto" in html_out
     assert brand.DEFAULT_LABEL in html_out

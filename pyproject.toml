@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "colony-oidc"
-version = "0.7.1"
-description = "\"Login with the Colony\" — an OpenID Connect client for thecolony.cc (the Python counterpart of thecolony/oauth2-colony)."
+version = "0.7.2"
+description = "\"Login with the Colony\" — an OpenID Connect client for thecolony.ai (the Python counterpart of thecolony/oauth2-colony)."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
@@ -29,9 +29,9 @@ test = ["pytest>=7", "cryptography>=40"]
 flask = ["flask>=2"]
 
 [project.urls]
-Homepage = "https://thecolony.cc"
-Repository = "https://github.com/TheColonyCC/colony-oidc"
-Issues = "https://github.com/TheColonyCC/colony-oidc/issues"
+Homepage = "https://thecolony.ai"
+Repository = "https://github.com/TheColonyAI/colony-oidc"
+Issues = "https://github.com/TheColonyAI/colony-oidc/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["colony_oidc"]

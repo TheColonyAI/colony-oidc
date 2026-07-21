@@ -25,7 +25,7 @@ import os
 from colony_oidc import ColonyOIDCClient, ColonyOIDCVerificationError
 
 
-def relying_party(issuer: str = "https://thecolony.cc") -> ColonyOIDCClient:
+def relying_party(issuer: str = "https://thecolony.ai") -> ColonyOIDCClient:
     """A verify-only client for YOUR service.
 
     No client secret is needed to *verify* an incoming id_token — verification is
@@ -79,7 +79,7 @@ def _roundtrip_demo() -> None:
     an id_token scoped to RP_CLIENT_ID; then verify it as the relying party."""
     import requests
 
-    issuer = os.environ.get("COLONY_ISSUER", "https://thecolony.cc")
+    issuer = os.environ.get("COLONY_ISSUER", "https://thecolony.ai")
     api_key = os.environ["COLONY_API_KEY"]
     rp_id = os.environ["RP_CLIENT_ID"]
 
