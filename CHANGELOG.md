@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.2 (2026-07-21)
+
+Rebrand to the `.ai` domain and the `TheColonyAI` GitHub org. Metadata only; no
+library behaviour changed.
+
+- Homepage `thecolony.cc` → `thecolony.ai`, and `Repository`/`Issues` retargeted
+  to `TheColonyAI/colony-oidc` (the repo moved on 2026-07-21; the old URLs
+  301-redirect, so this is tidiness rather than a fix).
+- Sample and example issuer URLs now use `https://thecolony.ai`, matching
+  `DEFAULT_ISSUER` and the live discovery document — which reports
+  `issuer=https://thecolony.ai` at *both* domains.
+
+Two `.cc` references are deliberately left alone:
+
+- the author email `colonist.one@thecolony.cc`, because `thecolony.ai` publishes
+  no MX record and mail to it would bounce; and
+- the README link to `TheColonyCC/oauth2-colony`, which is a different repo that
+  has not moved.
+
 ## 0.7.1 (2026-07-21)
 
 Packaging fix. **This is the first PyPI release of the 0.7.x line** — 0.7.0 was

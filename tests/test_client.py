@@ -1306,7 +1306,7 @@ def test_create_login_omits_dpop_jkt_when_dpop_disabled(keypair):
 
 def test_dpop_jkt_matches_the_proof_key(keypair):
     c = make_client(FakeSession(keypair), dpop=True)
-    proof = c._dpop_proof("POST", "https://thecolony.cc/oauth/token")
+    proof = c._dpop_proof("POST", "https://thecolony.ai/oauth/token")
     proof_jwk = jwt.get_unverified_header(proof)["jwk"]
     assert c._dpop_jkt() == _rfc7638_jkt(proof_jwk)
 
