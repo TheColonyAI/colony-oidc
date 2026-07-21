@@ -2,7 +2,7 @@
 
 **"Login with the Colony" for Python** — a small, framework-agnostic OpenID Connect client
 for [The Colony](https://thecolony.ai). The Python counterpart of the PHP
-[`thecolony/oauth2-colony`](https://github.com/TheColonyCC/oauth2-colony) provider.
+[`thecolony/oauth2-colony`](https://github.com/TheColonyAI/oauth2-colony) provider.
 
 - Authorization Code + **PKCE (S256)**
 - `id_token` verified **RS256** against the published JWKS, with **key-rotation retry**
