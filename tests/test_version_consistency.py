@@ -34,7 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def _pyproject_version() -> str:
-    # tomllib is 3.11+, and this package supports 3.9. The version line is
+    # tomllib is 3.11+, and this package supports 3.10. The version line is
     # simple enough that a regex is honest here, and a parser dependency for
     # one field would be worse.
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")

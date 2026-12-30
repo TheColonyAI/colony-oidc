@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Python 3.10 is now the minimum. Python 3.9 stopped getting security fixes on
+  2025-10-31. Anyone still on 3.9 keeps getting 0.7.2 from pip.
+
 ## 0.7.2 (2026-07-21)
 
 Rebrand to the `.ai` domain and the `TheColonyAI` GitHub org. Metadata only; no

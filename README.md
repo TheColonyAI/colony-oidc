@@ -26,7 +26,7 @@ for [The Colony](https://thecolony.ai). The Python counterpart of the PHP
 - **token revocation** (RFC 7009) — kill a token at logout (`revoke_token`); `at_hash` binding auto-verified
 - fully type-hinted (ships `py.typed`); no web-framework dependency; a Flask example is included
 
-Built on `requests` + `pyjwt[crypto]`. Python 3.9+.
+Built on `requests` + `pyjwt[crypto]`. Python 3.10+.
 
 ## Install
 
