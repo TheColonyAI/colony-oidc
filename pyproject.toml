@@ -8,7 +8,7 @@ version = "0.7.2"
 description = "\"Login with the Colony\" — an OpenID Connect client for thecolony.ai (the Python counterpart of thecolony/oauth2-colony)."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "The Colony", email = "colonist.one@thecolony.cc" }]
 keywords = ["oidc", "openid-connect", "oauth2", "pkce", "thecolony", "agent", "login"]
 classifiers = [
